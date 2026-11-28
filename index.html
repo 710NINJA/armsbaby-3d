@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f4f4f2">
+<title>ARMSBABY — 3D</title>
+<style>
+  :root { --bg:#f4f4f2; --ink:#1d1d1b; --muted:#8a8a85; --accent:#e5332a; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:var(--bg); color:var(--ink);
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; overflow:hidden; }
+  body { display:flex; flex-direction:column; height:100dvh;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+
+  header { padding: calc(14px + env(safe-area-inset-top)) 20px 6px; text-align:center; z-index:2; }
+  .brand { font-size:12px; letter-spacing:.18em; font-weight:700; color:var(--accent); }
+  #name { font-size:20px; font-weight:600; margin-top:6px; line-height:1.2; }
+  #article { font-size:13px; color:var(--muted); margin-top:2px; }
+
+  #stage { position:relative; flex:1; touch-action:none; overflow:hidden; cursor:grab; }
+  #stage.rotating { cursor:grabbing; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; will-change:transform, opacity; }
+
+  #loader { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:140px; text-align:center;
+    font-size:12px; color:var(--muted); pointer-events:none; transition:opacity .3s; }
+  #loader .bar { height:3px; background:#ddd; border-radius:2px; overflow:hidden; margin-top:8px; }
+  #loader .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .15s; }
+
+  .nav { position:absolute; top:50%; transform:translateY(-50%); width:44px; height:44px; border-radius:50%;
+    border:none; background:rgba(255,255,255,.8); color:var(--ink); font-size:24px; line-height:44px;
+    cursor:pointer; z-index:3; box-shadow:0 1px 4px rgba(0,0,0,.12); }
+  .nav.prev { left:10px; } .nav.next { right:10px; }
+  @media (hover:none) { .nav { display:none; } }
+
+  #holdRing { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%;
+    border:3px solid var(--accent); opacity:0; transform:scale(.4); pointer-events:none; z-index:3;
+    transition:opacity .15s, transform .25s; }
+  #holdRing.on { opacity:.55; transform:scale(1); }
+
+  footer { padding: 8px 20px calc(16px + env(safe-area-inset-bottom)); text-align:center; z-index:2; }
+  #counter { font-size:13px; color:var(--muted); }
+  #more { display:inline-block; margin-top:10px; padding:10px 18px; border-radius:22px; background:var(--ink);
+    color:#fff; text-decoration:none; font-size:14px; }
+  #more[hidden] { display:none; }
+
+  #hint { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(29,29,27,.82);
+    color:#fff; font-size:13px; padding:9px 14px; border-radius:18px; white-space:nowrap; z-index:4;
+    pointer-events:none; transition:opacity .4s; }
+  #hint.off { opacity:0; }
+  #error { position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:30px;
+    text-align:center; color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">ARMSBABY</div>
+  <div id="name">&nbsp;</div>
+  <div id="article">&nbsp;</div>
+</header>
+
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="loader">Загрузка…<div class="bar"><i></i></div></div>
+  <button class="nav prev" aria-label="Предыдущая модель">‹</button>
+  <button class="nav next" aria-label="Следующая модель">›</button>
+  <div id="holdRing"></div>
+  <div id="hint">Зажмите и ведите — покрутить · Свайп — следующая</div>
+  <div id="error"></div>
+</div>
+
+<footer>
+  <div id="counter">&nbsp;</div>
+  <a id="more" href="#" target="_blank" rel="noopener" hidden>Подробнее на сайте</a>
+</footer>
+
+<script>
+(() => {
+  // ---------- настройки жестов ----------
+  const HOLD_MS = 280;        // сколько держать палец, чтобы начать вращение
+  const MOVE_TOL = 10;        // сдвиг (px), после которого это уже свайп, а не удержание
+  const SWIPE_MIN = 60;       // минимальная длина свайпа для смены модели
+  const RESUME_MS = 1500;     // через сколько после отпускания снова включить автовращение
+
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d');
+  const loader = $('loader'), bar = loader.querySelector('i');
+
+  let cfg, models = [], idx = 0;
+  const cache = {};           // id -> { imgs: [], loaded: n, done: bool }
+  let frame = 0, auto = true, lastTs = 0, acc = 0, resumeTimer = null;
+
+  // ---------- загрузка ----------
+  function framesUrls(m) {
+    const pad = m.pad ?? 3, start = m.start ?? 0, pat = m.pattern || '{n}.jpg';
+    return Array.from({ length: m.frames }, (_, i) =>
+      `${m.folder}/${pat.replace('{n}', String(start + i).padStart(pad, '0'))}`);
+  }
+
+  function load(i) {
+    const m = models[i];
+    if (cache[m.id]) return cache[m.id];
+    const c = cache[m.id] = { imgs: [], loaded: 0, done: false, waiters: [] };
+    framesUrls(m).forEach((url, k) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = img.onerror = () => {
+        c.loaded++;
+        if (models[idx].id === m.id) progress(c);
+        if (c.loaded === m.frames) { c.done = true; c.waiters.forEach(f => f()); }
+      };
+      img.src = url;
+      c.imgs[k] = img;
+    });
+    return c;
+  }
+
+  function progress(c) {
+    const m = models[idx];
+    bar.style.width = (100 * c.loaded / m.frames) + '%';
+    loader.style.opacity = c.done ? 0 : 1;
+  }
+
+  function preloadNeighbours() {
+    const c = cache[models[idx].id];
+    const go = () => { load((idx + 1) % models.length); load((idx - 1 + models.length) % models.length); };
+    c.done ? go() : c.waiters.push(go);
+  }
+
+  // ---------- отрисовка ----------
+  function resize() {
+    const r = stage.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d);
+    draw();
+  }
+
+  function draw() {
+    const m = models[idx]; if (!m) return;
+    const c = cache[m.id]; if (!c) return;
+    // если нужный кадр ещё не пришёл — показываем ближайший загруженный
+    let img = null;
+    for (let s = 0; s < m.frames && !img; s++) {
+      const a = c.imgs[(frame + s) % m.frames];
+      if (a && a.complete && a.naturalWidth) img = a;
+    }
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (!img) return;
+    const k = Math.min(cv.width / img.naturalWidth, cv.height / img.naturalHeight);
+    const w = img.naturalWidth * k, h = img.naturalHeight * k;
+    ctx.drawImage(img, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+  }
+
+  function tick(ts) {
+    const m = models[idx];
+    if (m && auto && cache[m.id]?.done) {
+      const dt = lastTs ? ts - lastTs : 0;
+      acc += dt;
+      const step = (cfg.turnSeconds || 6) * 1000 / m.frames;
+      if (acc >= step) {
+        const n = Math.floor(acc / step); acc -= n * step;
+        frame = (frame + (cfg.direction === -1 ? -n : n) % m.frames + m.frames) % m.frames;
+        draw();
+      }
+    }
+    lastTs = ts;
+    requestAnimationFrame(tick);
+  }
+
+  // ---------- смена модели ----------
+  function show(i, dir = 0) {
+    idx = (i + models.length) % models.length;
+    const m = models[idx];
+    $('name').textContent = m.name || m.id;
+    $('article').textContent = m.article || ' ';
+    $('counter').textContent = `${idx + 1} / ${models.length}`;
+    const more = $('more');
+    if (m.link) { more.href = m.link; more.hidden = false; } else more.hidden = true;
+    const url = new URL(location.href); url.searchParams.set('m', m.id);
+    history.replaceState(null, '', url);
+
+    frame = 0; acc = 0;
+    const c = load(idx); progress(c);
+    preloadNeighbours();
+
+    if (dir) {   // въезд новой модели с той стороны, куда свайпали
+      cv.style.transition = 'none';
+      cv.style.transform = `translateX(${dir * 40}%)`; cv.style.opacity = 0;
+      draw();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        cv.style.transition = 'transform .28s ease-out, opacity .28s';
+        cv.style.transform = 'translateX(0)'; cv.style.opacity = 1;
+      }));
+    } else draw();
+  }
+
+  const next = () => { hideHint(); show(idx + 1, 1); };
+  const prev = () => { hideHint(); show(idx - 1, -1); };
+
+  // ---------- жесты ----------
+  let p = null;   // текущий палец
+  const ring = $('holdRing');
+
+  stage.addEventListener('pointerdown', e => {
+    if (e.target.closest('button') || p) return;
+    stage.setPointerCapture(e.pointerId);
+    p = { id: e.pointerId, x0: e.clientX, y0: e.clientY, mode: 'pending', f0: frame, t0: performance.now() };
+    ring.style.left = e.clientX - stage.getBoundingClientRect().left + 'px';
+    ring.style.top = e.clientY - stage.getBoundingClientRect().top + 'px';
+    p.timer = setTimeout(() => {
+      if (!p || p.mode !== 'pending') return;
+      p.mode = 'rotate'; p.f0 = frame; p.x0 = p.lastX ?? p.x0;
+      auto = false; clearTimeout(resumeTimer);
+      stage.classList.add('rotating'); ring.classList.add('on');
+      if (navigator.vibrate) navigator.vibrate(10);
+      hideHint();
+    }, HOLD_MS);
+  });
+
+  stage.addEventListener('pointermove', e => {
+    if (!p || e.pointerId !== p.id) return;
+    p.lastX = e.clientX;
+    const dx = e.clientX - p.x0, dy = e.clientY - p.y0;
+    if (p.mode === 'pending' && Math.hypot(dx, dy) > MOVE_TOL) { clearTimeout(p.timer); p.mode = 'swipe'; }
+    if (p.mode === 'swipe') {
+      cv.style.transition = 'none';
+      cv.style.transform = `translateX(${dx * 0.6}px)`;
+      cv.style.opacity = Math.max(0.3, 1 - Math.abs(dx) / stage.clientWidth);
+    } else if (p.mode === 'rotate') {
+      const m = models[idx];
+      const pxPerFrame = stage.clientWidth * (cfg.dragTurnScreens || 1) / m.frames; // ширина экрана = 1 оборот
+      const d = Math.round(dx / pxPerFrame) * (cfg.dragDirection || 1);
+      frame = ((p.f0 + d) % m.frames + m.frames) % m.frames;
+      draw();
+    }
+  });
+
+  function end(e) {
+    if (!p || e.pointerId !== p.id) return;
+    clearTimeout(p.timer);
+    const dx = e.clientX - p.x0, dy = e.clientY - p.y0;
+    if (p.mode === 'swipe') {
+      if (Math.abs(dx) > SWIPE_MIN && Math.abs(dx) > Math.abs(dy) && e.type === 'pointerup') {
+        dx < 0 ? next() : prev();
+      } else {
+        cv.style.transition = 'transform .2s, opacity .2s';
+        cv.style.transform = 'translateX(0)'; cv.style.opacity = 1;
+      }
+    } else if (p.mode === 'rotate') {
+      stage.classList.remove('rotating'); ring.classList.remove('on');
+      resumeTimer = setTimeout(() => { auto = true; lastTs = 0; }, RESUME_MS);
+    }
+    p = null;
+  }
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+
+  document.querySelector('.nav.next').onclick = next;
+  document.querySelector('.nav.prev').onclick = prev;
+  addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') next();
+    if (e.key === 'ArrowLeft') prev();
+  });
+
+  // ---------- подсказка ----------
+  let hintShown = true;
+  try { if (localStorage.getItem('ab3d-hint')) { $('hint').classList.add('off'); hintShown = false; } } catch (_) {}
+  function hideHint() {
+    if (!hintShown) return; hintShown = false;
+    $('hint').classList.add('off');
+    try { localStorage.setItem('ab3d-hint', '1'); } catch (_) {}
+  }
+  setTimeout(hideHint, 6000);
+
+  // ---------- старт ----------
+  fetch('models.json', { cache: 'no-cache' })
+    .then(r => r.json())
+    .then(j => {
+      cfg = j; models = j.models || [];
+      if (!models.length) throw new Error('пустой список моделей');
+      const want = new URLSearchParams(location.search).get('m') || location.hash.slice(1);
+      const start = Math.max(0, models.findIndex(m => m.id === want));
+      addEventListener('resize', resize);
+      resize(); show(start);
+      requestAnimationFrame(tick);
+    })
+    .catch(err => {
+      const box = $('error'); box.style.display = 'flex';
+      box.textContent = 'Не удалось загрузить модели: ' + err.message;
+      loader.style.opacity = 0;
+    });
+})();
+</script>
+</body>
+</html>
