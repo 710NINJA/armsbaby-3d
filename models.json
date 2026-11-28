@@ -5,6 +5,17 @@
   "dragTurnScreens": 1,
   "models": [
     {
+      "id": "ab805-3",
+      "name": "Качалка на пружине",
+      "article": "AB 805.3",
+      "folder": "models/ab805-3",
+      "frames": 32,
+      "pattern": "{n}.jpg",
+      "pad": 3,
+      "start": 0,
+      "link": "https://armsbaby.ru"
+    },
+    {
       "id": "demo-tower",
       "name": "Игровой комплекс (заглушка)",
       "article": "AB 000.1",
