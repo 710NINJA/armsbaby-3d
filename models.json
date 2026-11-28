@@ -16,35 +16,13 @@
       "link": "https://armsbaby.ru"
     },
     {
-      "id": "demo-tower",
-      "name": "Игровой комплекс (заглушка)",
-      "article": "AB 000.1",
-      "folder": "models/demo-tower",
-      "frames": 36,
-      "pattern": "{n}.jpg",
-      "pad": 3,
-      "start": 0,
-      "link": "https://armsbaby.ru"
-    },
-    {
-      "id": "demo-swing",
-      "name": "Качели (заглушка)",
-      "article": "AB 000.2",
-      "folder": "models/demo-swing",
-      "frames": 36,
-      "pattern": "{n}.jpg",
-      "pad": 3,
-      "start": 0,
-      "link": "https://armsbaby.ru"
-    },
-    {
-      "id": "demo-workout",
-      "name": "Воркаут (заглушка)",
-      "article": "AB 000.3",
-      "folder": "models/demo-workout",
-      "frames": 36,
-      "pattern": "{n}.jpg",
-      "pad": 3,
+      "id": "ab402-1",
+      "name": "Карусель",
+      "article": "AB 402.1",
+      "folder": "models/402.1",
+      "frames": 32,
+      "pattern": "0_{n}.jpg",
+      "pad": 0,
       "start": 0,
       "link": "https://armsbaby.ru"
     }
