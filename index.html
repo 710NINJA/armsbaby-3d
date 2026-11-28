@@ -10,19 +10,22 @@
   * { box-sizing:border-box; margin:0; padding:0; }
   html, body { height:100%; background:var(--bg); color:var(--ink);
     font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; overflow:hidden; }
-  body { display:flex; flex-direction:column; height:100dvh;
+  body { height:100dvh; transition:background-color .3s;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 
-  header { padding: calc(14px + env(safe-area-inset-top)) 20px 6px; text-align:center; z-index:2; }
+  header { position:fixed; left:0; right:0; top:0; padding: calc(14px + env(safe-area-inset-top)) 20px 6px;
+    text-align:center; z-index:2; pointer-events:none; }
+  body.dark { --ink:#f2f2ee; --muted:#a8a8a2; }
+  body.dark header, body.dark #counter { text-shadow:0 1px 6px rgba(0,0,0,.5); }
   .brand { font-size:12px; letter-spacing:.18em; font-weight:700; color:var(--accent); }
   #name { font-size:20px; font-weight:600; margin-top:6px; line-height:1.2; }
   #article { font-size:13px; color:var(--muted); margin-top:2px; }
 
-  #stage { position:relative; flex:1; touch-action:none; overflow:hidden; cursor:grab; }
+  #stage { position:fixed; inset:0; touch-action:none; overflow:hidden; cursor:grab; }
   #stage.rotating { cursor:grabbing; }
   canvas { position:absolute; inset:0; width:100%; height:100%; will-change:transform, opacity; }
 
-  #loader { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:140px; text-align:center;
+  #loader { position:absolute; left:50%; top:50%; z-index:3; transform:translate(-50%,-50%); width:140px; text-align:center;
     font-size:12px; color:var(--muted); pointer-events:none; transition:opacity .3s; }
   #loader .bar { height:3px; background:#ddd; border-radius:2px; overflow:hidden; margin-top:8px; }
   #loader .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .15s; }
@@ -38,13 +41,16 @@
     transition:opacity .15s, transform .25s; }
   #holdRing.on { opacity:.55; transform:scale(1); }
 
-  footer { padding: 8px 20px calc(16px + env(safe-area-inset-bottom)); text-align:center; z-index:2; }
+  footer { position:fixed; left:0; right:0; bottom:0; padding: 8px 20px calc(16px + env(safe-area-inset-bottom));
+    text-align:center; z-index:2; pointer-events:none; }
+  footer a { pointer-events:auto; }
+  body.dark #more { background:rgba(255,255,255,.92); color:#1d1d1b; }
   #counter { font-size:13px; color:var(--muted); }
   #more { display:inline-block; margin-top:10px; padding:10px 18px; border-radius:22px; background:var(--ink);
     color:#fff; text-decoration:none; font-size:14px; }
   #more[hidden] { display:none; }
 
-  #hint { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(29,29,27,.82);
+  #hint { position:absolute; left:50%; bottom:calc(110px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:rgba(29,29,27,.82);
     color:#fff; font-size:13px; padding:9px 14px; border-radius:18px; white-space:nowrap; z-index:4;
     pointer-events:none; transition:opacity .4s; }
   #hint.off { opacity:0; }
@@ -106,8 +112,9 @@
       img.decoding = 'async';
       img.onload = img.onerror = () => {
         c.loaded++;
+        if (c.loaded === m.frames) c.done = true;
         if (models[idx].id === m.id) progress(c);
-        if (c.loaded === m.frames) { c.done = true; c.waiters.forEach(f => f()); }
+        if (c.done) c.waiters.forEach(f => f());
       };
       img.src = url;
       c.imgs[k] = img;
@@ -145,9 +152,32 @@
     }
     ctx.clearRect(0, 0, cv.width, cv.height);
     if (!img) return;
-    const k = Math.min(cv.width / img.naturalWidth, cv.height / img.naturalHeight);
+    applyBg(m, img);
+    const kIn = Math.min(cv.width / img.naturalWidth, cv.height / img.naturalHeight);
+    const kOut = Math.max(cv.width / img.naturalWidth, cv.height / img.naturalHeight);
+    // на весь экран, если при этом срезается не больше maxCrop кадра; иначе вписываем целиком
+    const k = (1 - kIn / kOut) <= (cfg.maxCrop ?? 0.2) ? kOut : kIn;
     const w = img.naturalWidth * k, h = img.naturalHeight * k;
     ctx.drawImage(img, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+  }
+
+  // цвет фона берём из левого верхнего угла кадра
+  const probe = document.createElement('canvas'); probe.width = probe.height = 1;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  function applyBg(m, img) {
+    if (!m._bg) {
+      try {
+        pctx.drawImage(img, 2, 2, 1, 1, 0, 0, 1, 1);
+        const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
+        m._bg = `rgb(${r},${g},${b})`; m._dark = (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+      } catch (_) { m._bg = ''; m._dark = false; }
+    }
+    if (applyBg.last !== m.id) {
+      applyBg.last = m.id;
+      document.body.style.backgroundColor = m._bg;
+      document.body.classList.toggle('dark', m._dark);
+      document.querySelector('meta[name=theme-color]').content = m._bg || '#f4f4f2';
+    }
   }
 
   function tick(ts) {
